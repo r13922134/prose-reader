@@ -131,41 +131,6 @@ const getLengthOfSpan = ({ start, end }: Span) => end - start
 const getOverlapOfSpans = (first: Span, second: Span) =>
   Math.min(first.end, second.end) - Math.max(first.start, second.start)
 
-/**
- * Whether `textBox` continues the line of `previousTextBox`, the text box
- * before it in the document.
- *
- * Across the line, the two overlap by half the thicker one at least. A drop
- * cap, several lines thick, stays apart from the lines beside it.
- *
- * Along the line, a gap no wider than the thinner one is the padding or margin
- * of an inline element, which the box of the line covers. A wider gap is the
- * gap between two columns, where the text can go on at the same height. That
- * holds while the page margins keep the gap between columns wider than a line.
- */
-const isContinuingLineOfText = (
-  previousTextBox: HighlightBox,
-  textBox: HighlightBox,
-  lineAxes: LineAxes,
-) => {
-  const previousSpanAcross = lineAxes.across(previousTextBox)
-  const spanAcross = lineAxes.across(textBox)
-  const thicknesses = [
-    getLengthOfSpan(previousSpanAcross),
-    getLengthOfSpan(spanAcross),
-  ]
-  const isOnSameLine =
-    getOverlapOfSpans(previousSpanAcross, spanAcross) >=
-    Math.max(...thicknesses) / 2
-  const isInSameColumn =
-    getOverlapOfSpans(
-      lineAxes.along(previousTextBox),
-      lineAxes.along(textBox),
-    ) >= -Math.min(...thicknesses)
-
-  return isOnSameLine && isInSameColumn
-}
-
 const getBoxAroundBoth = (
   first: HighlightBox,
   second: HighlightBox,
@@ -175,6 +140,74 @@ const getBoxAroundBoth = (
   right: Math.max(first.right, second.right),
   bottom: Math.max(first.bottom, second.bottom),
 })
+
+type IndexedBox = { box: HighlightBox; index: number }
+type TextFragment = IndexedBox & { across: Span; along: Span }
+type TextLine = { across: Span; fragments: TextFragment[] }
+
+/** A drop cap must stay apart from the lines beside it. */
+const isOnSameLine = (a: Span, b: Span) =>
+  getOverlapOfSpans(a, b) >=
+  Math.max(getLengthOfSpan(a), getLengthOfSpan(b)) / 2
+
+const groupTextByLine = (fragments: TextFragment[]) => {
+  const lines: TextLine[] = []
+  let activeLines: TextLine[] = []
+
+  for (const fragment of fragments.sort(
+    (a, b) => a.across.start - b.across.start,
+  )) {
+    activeLines = activeLines.filter(
+      ({ across }) => across.end > fragment.across.start,
+    )
+    const line = activeLines.find(({ across }) =>
+      isOnSameLine(across, fragment.across),
+    )
+
+    if (line) {
+      line.fragments.push(fragment)
+    } else {
+      const newLine = { across: fragment.across, fragments: [fragment] }
+      lines.push(newLine)
+      activeLines.push(newLine)
+    }
+  }
+
+  return lines
+}
+
+const joinFragmentsAlongLine = ({ fragments }: TextLine) => {
+  const boxes: IndexedBox[] = []
+  let current: IndexedBox | undefined
+  let furthestFragment: TextFragment | undefined
+
+  for (const fragment of fragments.sort(
+    (a, b) => a.along.start - b.along.start,
+  )) {
+    // Small gaps can be inline padding; a larger one separates columns.
+    if (
+      current &&
+      furthestFragment &&
+      getOverlapOfSpans(furthestFragment.along, fragment.along) >=
+        -Math.min(
+          getLengthOfSpan(furthestFragment.across),
+          getLengthOfSpan(fragment.across),
+        )
+    ) {
+      current.box = getBoxAroundBoth(current.box, fragment.box)
+      current.index = Math.min(current.index, fragment.index)
+      if (fragment.along.end > furthestFragment.along.end) {
+        furthestFragment = fragment
+      }
+    } else {
+      current = { box: fragment.box, index: fragment.index }
+      furthestFragment = fragment
+      boxes.push(current)
+    }
+  }
+
+  return boxes
+}
 
 /**
  * The boxes a highlight of `range` paints, in the coordinates of its
@@ -195,26 +228,33 @@ export const getHighlightBoxesOfRange = (
   const lineAxes = isUsingVerticalWriting
     ? VERTICAL_LINE_AXES
     : HORIZONTAL_LINE_AXES
-  const contentBoxes = measureContentOfRange(range)
   const highlightBoxes: HighlightBox[] = []
+  let textFragments: TextFragment[] = []
 
-  for (const [index, contentBox] of contentBoxes.entries()) {
-    const previousContentBox = contentBoxes[index - 1]
-    const lastHighlightBox = highlightBoxes.at(-1)
-    const isJoiningLineOfText =
-      contentBox.kind === "text" &&
-      previousContentBox?.kind === "text" &&
-      isContinuingLineOfText(previousContentBox.box, contentBox.box, lineAxes)
+  const appendTextBoxes = () => {
+    const textBoxes = groupTextByLine(textFragments)
+      .flatMap(joinFragmentsAlongLine)
+      .sort((a, b) => a.index - b.index)
 
-    if (lastHighlightBox && isJoiningLineOfText) {
-      highlightBoxes[highlightBoxes.length - 1] = getBoxAroundBoth(
-        lastHighlightBox,
-        contentBox.box,
-      )
+    for (const { box } of textBoxes) highlightBoxes.push(box)
+    textFragments = []
+  }
+
+  for (const [index, { box, kind }] of measureContentOfRange(range).entries()) {
+    if (kind === "element") {
+      appendTextBoxes()
+      highlightBoxes.push(box)
     } else {
-      highlightBoxes.push(contentBox.box)
+      textFragments.push({
+        box,
+        index,
+        across: lineAxes.across(box),
+        along: lineAxes.along(box),
+      })
     }
   }
+
+  appendTextBoxes()
 
   return highlightBoxes
 }

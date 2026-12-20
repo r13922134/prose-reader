@@ -221,6 +221,70 @@ describe("getHighlightBoxesOfRange", () => {
     ])
   })
 
+  it.each([false, true])(
+    "joins base text across intervening ruby annotations (vertical: %s)",
+    (isVertical) => {
+      document.body.innerHTML = `<p id="line">前<ruby>漢<rt>か</rt>字<rt>じ</rt></ruby>後</p>`
+      const ruby = elementOf("#line ruby")
+      const layOut = (
+        node: ChildNode | null | undefined,
+        along: number,
+        across: number,
+        thickness = LINE_THICKNESS,
+      ) =>
+        layOutText(node, {
+          left: isVertical ? across : along,
+          top: isVertical ? along : across,
+          thickness,
+          isVertical,
+        })
+
+      layOut(firstTextOf("#line"), 0, 10)
+      layOut(ruby?.firstChild, 10, 10)
+      layOut(firstTextOf("#line rt:first-of-type"), 10, 0, 10)
+      layOut(ruby?.childNodes.item(2), 20, 10)
+      layOut(firstTextOf("#line rt:last-of-type"), 20, 0, 10)
+      layOut(elementOf("#line")?.lastChild, 30, 10)
+
+      expect(
+        getHighlightBoxesOfRange(
+          createRange(
+            [firstTextOf("#line"), 0],
+            [elementOf("#line")?.lastChild, 1],
+          ),
+          { isUsingVerticalWriting: isVertical },
+        ),
+      ).toEqual(
+        isVertical
+          ? [
+              { left: 10, top: 0, right: 30, bottom: 40 },
+              { left: 0, top: 10, right: 10, bottom: 30 },
+            ]
+          : [
+              { left: 0, top: 10, right: 40, bottom: 30 },
+              { left: 10, top: 0, right: 30, bottom: 10 },
+            ],
+      )
+    },
+  )
+
+  it("joins a bidirectional line whose adjacent visual boxes are out of document order", () => {
+    document.body.innerHTML = `<p id="line" dir="rtl">אב<em>ab</em><strong>cdefgh</strong></p>`
+    layOutText(firstTextOf("#line"), { left: 80, top: 0 })
+    layOutText(firstTextOf("#line em"), { left: 0, top: 0 })
+    layOutText(firstTextOf("#line strong"), { left: 20, top: 0 })
+
+    expect(
+      getHighlightBoxesOfRange(
+        createRange(
+          [firstTextOf("#line"), 0],
+          [firstTextOf("#line strong"), 6],
+        ),
+        { isUsingVerticalWriting: false },
+      ),
+    ).toEqual([{ left: 0, top: 0, right: 100, bottom: 20 }])
+  })
+
   it("paints an image on a line by its own box, apart from the text around it", () => {
     document.body.innerHTML = `<p id="paragraph">aaaa<img id="icon" />bbbb</p>`
     layOutText(firstTextOf("#paragraph"), { left: 0, top: 0 })

@@ -150,18 +150,24 @@ const LINE_AXES_OF_BOOK: Record<"ltr" | "vertical-rl", LineAxes> = {
   },
 }
 
-const readBoxesOfHighlight = (page: Page, annotationId: string) =>
+const readBoxesOfHighlight = (
+  page: Page,
+  annotationId: string,
+  { colorOnly = false } = {},
+) =>
   page.evaluate(
-    (annotationId) =>
+    ({ annotationId, colorOnly }) =>
       Array.from(
-        document.querySelectorAll(`[data-highlight-rect="${annotationId}"]`),
+        document.querySelectorAll(
+          `[data-highlight-rect="${annotationId}"]${colorOnly ? " > :first-child" : ""}`,
+        ),
         (element): BoxInWindow => {
           const { left, top, right, bottom } = element.getBoundingClientRect()
 
           return { left, top, right, bottom }
         },
       ),
-    annotationId,
+    { annotationId, colorOnly },
   )
 
 const doesClickReachHighlightAt = (
@@ -275,7 +281,7 @@ const getOverlappingBoxes = (boxes: BoxInWindow[]) =>
 const openChapter = async (
   page: Page,
   href: string,
-  book: TextDirectionBook = "ltr",
+  book: TextDirectionBook | "ruby-ltr" | "ruby-vertical-rl" = "ltr",
 ) => {
   await page.goto(
     `http://localhost:3333/tests/highlights/index.html?book=${book}`,
@@ -471,6 +477,48 @@ test("reports the annotation of the highlight the user clicks through highlightT
 })
 
 for (const book of ["ltr", "vertical-rl"] as const) {
+  test(`paints ruby base text and readings without gaps or overlap in ${book}`, async ({
+    page,
+  }) => {
+    const chapterIndex = await openChapter(page, "ch02.xhtml", `ruby-${book}`)
+    const annotation = await (await getReader<HighlightsReader>(page)).evaluate(
+      (reader, spineItemIndex): Annotation => {
+        const spineItem = reader.spineItemsManager.get(spineItemIndex)
+        const document = spineItem?.loadedDocument
+        const sample = document?.getElementById("ruby-sample")
+        const first = sample?.firstChild
+        const last = sample?.lastChild
+
+        if (!spineItem || !document || !first || !last) {
+          throw new Error("the chapter has no ruby sample")
+        }
+
+        const range = document.createRange()
+        range.setStart(first, 0)
+        range.setEnd(last, last.textContent?.length ?? 0)
+
+        return {
+          id: "ruby",
+          cfi: reader.cfi.generateCfiFromRange(range, spineItem.item),
+        }
+      },
+      chapterIndex,
+    )
+
+    await setAnnotations(page, [annotation])
+    await expect(locateFirstRectOfHighlight(page, annotation.id)).toBeVisible()
+    const boxes = await readBoxesOfHighlight(page, annotation.id)
+
+    expect(boxes, "one box for the base and one for the readings").toHaveLength(
+      2,
+    )
+    const paintedBoxes = await readBoxesOfHighlight(page, annotation.id, {
+      colorOnly: true,
+    })
+    expect(getOverlappingBoxes(paintedBoxes)).toEqual([])
+    await expectFirstRectOfHighlightToCoverStartOf(page, annotation)
+  })
+
   test(`paints each line of the text of a highlight over a whole paragraph once, and not the blank space beside its lines, in the ${book} book`, async ({
     page,
   }) => {

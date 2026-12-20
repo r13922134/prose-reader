@@ -131,6 +131,36 @@ const makeSpineProgressRightToLeft = rewritePackageDocument(
  * whichever way it loads its book.
  */
 const REWRITTEN_BOOKS = new Map<string, RewrittenBook>([
+  ...(["ltr", "vertical-rl"] as const).map(
+    (direction): [string, RewrittenBook] => [
+      `accessible_epub_3-ruby-${direction}.epub`,
+      {
+        fixture: "accessible_epub_3.epub",
+        rewrite: async (bookZip) => {
+          const chapter = bookZip.file("EPUB/ch02.xhtml")
+
+          if (!chapter) throw new Error("the fixture has no ch02.xhtml")
+
+          let html = replaceInFixture(
+            await chapter.async("string"),
+            "<body>",
+            '<body><p id="ruby-sample" lang="ja" xml:lang="ja">前<ruby>漢<rt>かん</rt>字<rt>じ</rt></ruby>後</p>',
+          )
+
+          if (direction === "vertical-rl") {
+            await makeSpineProgressRightToLeft(bookZip)
+            html = replaceInFixture(
+              html,
+              "</head>",
+              "<style>html { writing-mode: vertical-rl; }</style></head>",
+            )
+          }
+
+          bookZip.file(chapter.name, html)
+        },
+      },
+    ],
+  ),
   [
     "long-comic.cbz",
     {

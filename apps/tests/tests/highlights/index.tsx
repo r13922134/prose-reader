@@ -10,6 +10,12 @@ import {
   TEXT_DIRECTION_BOOKS,
 } from "../utils/scenarioBooks"
 
+const HIGHLIGHT_BOOKS = {
+  ...TEXT_DIRECTION_BOOKS,
+  "ruby-ltr": "accessible_epub_3-ruby-ltr.epub",
+  "ruby-vertical-rl": "accessible_epub_3-ruby-vertical-rl.epub",
+}
+
 /**
  * A reader that shows the app's annotations as highlights, and nothing else:
  * nothing observes the taps on them.
@@ -18,9 +24,7 @@ async function run() {
   const annotations$ = new BehaviorSubject<Annotation[]>([])
 
   const reader = annotationsEnhancer(createReader)({
-    ...(await openFixtureBook(
-      getFileOfRequestedBook(TEXT_DIRECTION_BOOKS, "ltr"),
-    )),
+    ...(await openFixtureBook(getFileOfRequestedBook(HIGHLIGHT_BOOKS, "ltr"))),
     pageTurnAnimation: "none",
     layoutLayerTransition: false,
     annotations: { annotations$ },
