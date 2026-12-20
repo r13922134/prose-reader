@@ -143,6 +143,7 @@ const getBoxAroundBoth = (
 
 type IndexedBox = { box: HighlightBox; index: number }
 type TextFragment = IndexedBox & { across: Span; along: Span }
+type FragmentGroup = { parent?: FragmentGroup }
 
 const areNeighborsOnLine = (a: TextFragment, b: TextFragment) => {
   const thicknessOfA = getLengthOfSpan(a.across)
@@ -157,39 +158,47 @@ const areNeighborsOnLine = (a: TextFragment, b: TextFragment) => {
 
 const joinTextFragments = (fragments: TextFragment[]) => {
   fragments.sort((a, b) => a.across.start - b.across.start)
-  const parents = fragments.map((_, index) => index)
-  const getGroup = (fragmentIndex: number) => {
-    let group = fragmentIndex
-    while (parents[group] !== group) {
-      parents[group] = parents[parents[group]]
-      group = parents[group]
+  const fragmentsWithGroups = fragments.map(
+    (fragment): { fragment: TextFragment; group: FragmentGroup } => ({
+      fragment,
+      group: {},
+    }),
+  )
+  const getRootGroup = (initialGroup: FragmentGroup) => {
+    let group = initialGroup
+    while (group.parent) {
+      const parent = group.parent
+      group.parent = parent.parent ?? parent
+      group = group.parent
     }
     return group
   }
-  let activeFragments: number[] = []
+  let activeFragments: typeof fragmentsWithGroups = []
 
   // Compare the actual neighbors, not a line's first fragment or its bounds.
-  for (const [index, fragment] of fragments.entries()) {
+  for (const current of fragmentsWithGroups) {
     activeFragments = activeFragments.filter(
-      (other) => fragments[other].across.end > fragment.across.start,
+      (other) => other.fragment.across.end > current.fragment.across.start,
     )
     for (const other of activeFragments) {
-      if (areNeighborsOnLine(fragment, fragments[other])) {
-        parents[getGroup(index)] = getGroup(other)
+      if (areNeighborsOnLine(current.fragment, other.fragment)) {
+        const currentGroup = getRootGroup(current.group)
+        const otherGroup = getRootGroup(other.group)
+        if (currentGroup !== otherGroup) currentGroup.parent = otherGroup
       }
     }
-    activeFragments.push(index)
+    activeFragments.push(current)
   }
 
-  const boxesByGroup = new Map<number, IndexedBox>()
-  for (const [index, fragment] of fragments.entries()) {
-    const group = getGroup(index)
-    const current = boxesByGroup.get(group)
+  const boxesByGroup = new Map<FragmentGroup, IndexedBox>()
+  for (const { fragment, group } of fragmentsWithGroups) {
+    const rootGroup = getRootGroup(group)
+    const current = boxesByGroup.get(rootGroup)
     if (current) {
       current.box = getBoxAroundBoth(current.box, fragment.box)
       current.index = Math.min(current.index, fragment.index)
     } else {
-      boxesByGroup.set(group, { box: fragment.box, index: fragment.index })
+      boxesByGroup.set(rootGroup, { box: fragment.box, index: fragment.index })
     }
   }
 
