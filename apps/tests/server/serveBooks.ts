@@ -141,10 +141,14 @@ const REWRITTEN_BOOKS = new Map<string, RewrittenBook>([
 
           if (!chapter) throw new Error("the fixture has no ch02.xhtml")
 
+          const offsetSample =
+            direction === "ltr"
+              ? '<p id="offset-sample" style="font:20px monospace;line-height:48px"><span style="position:relative;top:-9px">High</span><span>Mid</span><span style="position:relative;top:9px">Low</span></p>'
+              : ""
           let html = replaceInFixture(
             await chapter.async("string"),
             "<body>",
-            '<body><p id="ruby-sample" lang="ja" xml:lang="ja">前<ruby>漢<rt>かん</rt>字<rt>じ</rt></ruby>後</p>',
+            `<body><p id="ruby-sample" lang="ja" xml:lang="ja">前<ruby>漢<rt>かん</rt>字<rt>じ</rt></ruby>後</p>${offsetSample}`,
           )
 
           if (direction === "vertical-rl") {

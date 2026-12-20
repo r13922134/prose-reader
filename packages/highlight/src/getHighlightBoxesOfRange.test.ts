@@ -184,6 +184,20 @@ describe("getHighlightBoxesOfRange", () => {
     ).toEqual([{ left: 0, top: 0, right: 84, bottom: 20 }])
   })
 
+  it("joins a line whose vertically offset fragments overlap their neighbors", () => {
+    document.body.innerHTML = `<p><span id="high">High</span><span id="mid">Mid</span><span id="low">Low</span></p>`
+    layOutText(firstTextOf("#high"), { left: 0, top: 0 })
+    layOutText(firstTextOf("#mid"), { left: 40, top: 9 })
+    layOutText(firstTextOf("#low"), { left: 70, top: 18 })
+
+    expect(
+      getHighlightBoxesOfRange(
+        createRange([firstTextOf("#high"), 0], [firstTextOf("#low"), 3]),
+        { isUsingVerticalWriting: false },
+      ),
+    ).toEqual([{ left: 0, top: 0, right: 100, bottom: 38 }])
+  })
+
   it("starts a new box where the text goes on at the same height in the next column", () => {
     document.body.innerHTML = `<p id="first">0123456789</p><p id="next">0123456789</p>`
     layOutText(firstTextOf("#first"), { left: 0, top: 0 })

@@ -476,6 +476,40 @@ test("reports the annotation of the highlight the user clicks through highlightT
     .toEqual([annotation.id])
 })
 
+test("paints three vertically offset fragments of one line in a single box", async ({
+  page,
+}) => {
+  const chapterIndex = await openChapter(page, "ch02.xhtml", "ruby-ltr")
+  const annotation = await (await getReader<HighlightsReader>(page)).evaluate(
+    (reader, spineItemIndex): Annotation => {
+      const spineItem = reader.spineItemsManager.get(spineItemIndex)
+      const document = spineItem?.loadedDocument
+      const sample = document?.getElementById("offset-sample")
+      const first = sample?.firstElementChild?.firstChild
+      const last = sample?.lastElementChild?.firstChild
+
+      if (!spineItem || !document || !first || !last) {
+        throw new Error("the chapter has no offset text sample")
+      }
+
+      const range = document.createRange()
+      range.setStart(first, 0)
+      range.setEnd(last, last.textContent?.length ?? 0)
+
+      return {
+        id: "offset-line",
+        cfi: reader.cfi.generateCfiFromRange(range, spineItem.item),
+      }
+    },
+    chapterIndex,
+  )
+
+  await setAnnotations(page, [annotation])
+  await expect(locateFirstRectOfHighlight(page, annotation.id)).toBeVisible()
+  expect(await readBoxesOfHighlight(page, annotation.id)).toHaveLength(1)
+  await expectFirstRectOfHighlightToCoverStartOf(page, annotation)
+})
+
 for (const book of ["ltr", "vertical-rl"] as const) {
   test(`paints ruby base text and readings without gaps or overlap in ${book}`, async ({
     page,

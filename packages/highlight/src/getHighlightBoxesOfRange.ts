@@ -143,70 +143,57 @@ const getBoxAroundBoth = (
 
 type IndexedBox = { box: HighlightBox; index: number }
 type TextFragment = IndexedBox & { across: Span; along: Span }
-type TextLine = { across: Span; fragments: TextFragment[] }
 
-/** A drop cap must stay apart from the lines beside it. */
-const isOnSameLine = (a: Span, b: Span) =>
-  getOverlapOfSpans(a, b) >=
-  Math.max(getLengthOfSpan(a), getLengthOfSpan(b)) / 2
-
-const groupTextByLine = (fragments: TextFragment[]) => {
-  const lines: TextLine[] = []
-  let activeLines: TextLine[] = []
-
-  for (const fragment of fragments.sort(
-    (a, b) => a.across.start - b.across.start,
-  )) {
-    activeLines = activeLines.filter(
-      ({ across }) => across.end > fragment.across.start,
-    )
-    const line = activeLines.find(({ across }) =>
-      isOnSameLine(across, fragment.across),
-    )
-
-    if (line) {
-      line.fragments.push(fragment)
-    } else {
-      const newLine = { across: fragment.across, fragments: [fragment] }
-      lines.push(newLine)
-      activeLines.push(newLine)
-    }
-  }
-
-  return lines
+const areNeighborsOnLine = (a: TextFragment, b: TextFragment) => {
+  const thicknessOfA = getLengthOfSpan(a.across)
+  const thicknessOfB = getLengthOfSpan(b.across)
+  // A drop cap stays apart; a gap wider than inline padding separates columns.
+  return (
+    getOverlapOfSpans(a.across, b.across) >=
+      Math.max(thicknessOfA, thicknessOfB) / 2 &&
+    getOverlapOfSpans(a.along, b.along) >= -Math.min(thicknessOfA, thicknessOfB)
+  )
 }
 
-const joinFragmentsAlongLine = ({ fragments }: TextLine) => {
-  const boxes: IndexedBox[] = []
-  let current: IndexedBox | undefined
-  let furthestFragment: TextFragment | undefined
+const joinTextFragments = (fragments: TextFragment[]) => {
+  fragments.sort((a, b) => a.across.start - b.across.start)
+  const parents = fragments.map((_, index) => index)
+  const getGroup = (fragmentIndex: number) => {
+    let group = fragmentIndex
+    while (parents[group] !== group) {
+      parents[group] = parents[parents[group]]
+      group = parents[group]
+    }
+    return group
+  }
+  let activeFragments: number[] = []
 
-  for (const fragment of fragments.sort(
-    (a, b) => a.along.start - b.along.start,
-  )) {
-    // Small gaps can be inline padding; a larger one separates columns.
-    if (
-      current &&
-      furthestFragment &&
-      getOverlapOfSpans(furthestFragment.along, fragment.along) >=
-        -Math.min(
-          getLengthOfSpan(furthestFragment.across),
-          getLengthOfSpan(fragment.across),
-        )
-    ) {
+  // Compare the actual neighbors, not a line's first fragment or its bounds.
+  for (const [index, fragment] of fragments.entries()) {
+    activeFragments = activeFragments.filter(
+      (other) => fragments[other].across.end > fragment.across.start,
+    )
+    for (const other of activeFragments) {
+      if (areNeighborsOnLine(fragment, fragments[other])) {
+        parents[getGroup(index)] = getGroup(other)
+      }
+    }
+    activeFragments.push(index)
+  }
+
+  const boxesByGroup = new Map<number, IndexedBox>()
+  for (const [index, fragment] of fragments.entries()) {
+    const group = getGroup(index)
+    const current = boxesByGroup.get(group)
+    if (current) {
       current.box = getBoxAroundBoth(current.box, fragment.box)
       current.index = Math.min(current.index, fragment.index)
-      if (fragment.along.end > furthestFragment.along.end) {
-        furthestFragment = fragment
-      }
     } else {
-      current = { box: fragment.box, index: fragment.index }
-      furthestFragment = fragment
-      boxes.push(current)
+      boxesByGroup.set(group, { box: fragment.box, index: fragment.index })
     }
   }
 
-  return boxes
+  return Array.from(boxesByGroup.values()).sort((a, b) => a.index - b.index)
 }
 
 /**
@@ -232,11 +219,8 @@ export const getHighlightBoxesOfRange = (
   let textFragments: TextFragment[] = []
 
   const appendTextBoxes = () => {
-    const textBoxes = groupTextByLine(textFragments)
-      .flatMap(joinFragmentsAlongLine)
-      .sort((a, b) => a.index - b.index)
-
-    for (const { box } of textBoxes) highlightBoxes.push(box)
+    for (const { box } of joinTextFragments(textFragments))
+      highlightBoxes.push(box)
     textFragments = []
   }
 
